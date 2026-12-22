@@ -54,6 +54,9 @@ jobs:
           require-hashes: true
           no-deps: true
           disable-pip: true
+          # pillow 13.0.0 is the latest release with no fix yet; CVE-2026-137940 only affects
+          # PIL.ImageMath divide/modulo by -1 on crafted mode-I TIFFs and is unreachable in Strix.
+          ignore-vulns: CVE-2026-137940
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
