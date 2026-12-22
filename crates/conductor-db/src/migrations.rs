@@ -23,33 +23,42 @@ pub async fn run(pool: &SqlitePool) -> Result<()> {
     ];
 
     for (name, sql) in migrations {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _migrations WHERE name = ?)")
-                .bind(name)
-                .fetch_one(pool)
-                .await?;
+        apply_migration(pool, name, sql).await?;
+    }
 
-        if !exists {
-            tracing::info!("Running migration: {name}");
-            // Split multi-statement SQL and execute each statement individually,
-            // because sqlx::query().execute() only runs the first statement.
-            let sanitized = sql
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("--"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            for statement in sanitized
-                .split(';')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                sqlx::query(statement).execute(pool).await?;
-            }
-            sqlx::query("INSERT INTO _migrations (name) VALUES (?)")
-                .bind(name)
-                .execute(pool)
-                .await?;
+    Ok(())
+}
+
+async fn apply_migration(pool: &SqlitePool, name: &str, sql: &str) -> Result<()> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _migrations WHERE name = ?)")
+            .bind(name)
+            .fetch_one(pool)
+            .await?;
+
+    if !exists {
+        tracing::info!("Running migration: {name}");
+        // Split multi-statement SQL and execute each statement inside a single
+        // transaction so a partial failure rolls back cleanly without leaving
+        // half-applied schema changes.
+        let sanitized = sql
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut tx = pool.begin().await?;
+        for statement in sanitized
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            sqlx::query(statement).execute(&mut *tx).await?;
         }
+        sqlx::query("INSERT INTO _migrations (name) VALUES (?)")
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
     }
 
     Ok(())
@@ -197,3 +206,41 @@ CREATE INDEX IF NOT EXISTS idx_errors_severity ON errors(severity);
 CREATE INDEX IF NOT EXISTS idx_errors_session ON errors(session_id);
 CREATE INDEX IF NOT EXISTS idx_errors_created ON errors(created_at);
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_migration_rolls_back_atomically() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        run(&pool).await.unwrap();
+
+        let partial_failure_sql = r#"
+            CREATE TABLE should_not_exist (id INTEGER PRIMARY KEY);
+            THIS IS NOT VALID SQL;
+        "#;
+
+        let err = apply_migration(&pool, "999_partial_failure", partial_failure_sql).await;
+        assert!(err.is_err(), "expected invalid SQL migration to fail");
+
+        let table_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'should_not_exist')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(
+            !table_exists,
+            "first statement should have rolled back when migration failed"
+        );
+
+        let recorded: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM _migrations WHERE name = '999_partial_failure')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!recorded, "failed migration should not be recorded");
+    }
+}

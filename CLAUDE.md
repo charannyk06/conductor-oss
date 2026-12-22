@@ -40,7 +40,9 @@ Conductor is a local-first AI agent orchestrator. It turns Markdown kanban board
 |---------|---------|
 | `packages/cli` | npm CLI entrypoint, native binary launcher |
 | `packages/core` | Shared TS types and schemas |
-| `packages/web` | Next.js 16 dashboard UI, bridge onboarding, and access controls |
+| `packages/openclaw-dispatcher` | OpenClaw dispatcher bridge package |
+| `packages/web` | Next.js 16 dashboard UI, bridge onboarding, WebMCP, and access controls |
+| `preview-worker` | Standalone sandboxed Chromium preview worker |
 
 ### Key Server Files
 
@@ -54,7 +56,7 @@ Conductor is a local-first AI agent orchestrator. It turns Markdown kanban board
 
 ### Supported Agents
 
-Claude Code, Codex, Gemini, Qwen Code, Amp, Hermes, Cursor CLI, OpenCode, Droid, GitHub Copilot, CCR
+Claude Code, Codex, Gemini, Qwen Code, Amp, Hermes, Letta, OpenClaw, Cursor CLI, OpenCode, Droid, GitHub Copilot, Pi, CCR
 
 ### Skills
 
