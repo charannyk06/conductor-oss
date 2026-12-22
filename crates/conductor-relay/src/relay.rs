@@ -9062,7 +9062,7 @@ struct Claims {
 fn decode_relay_user_id(jwt: &str, expected_scope: &str) -> Result<String> {
     let secret = env::var(DEFAULT_JWT_SECRET_ENV).ok();
     let secret = validate_relay_jwt_secret(secret.as_deref())?;
-    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes())?;
     let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
     validation.set_issuer(&[RELAY_JWT_ISSUER]);
     validation.set_audience(&[RELAY_JWT_AUDIENCE]);

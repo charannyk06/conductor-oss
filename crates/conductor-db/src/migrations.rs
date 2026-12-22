@@ -52,7 +52,9 @@ async fn apply_migration(pool: &SqlitePool, name: &str, sql: &str) -> Result<()>
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            sqlx::query(statement).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(&mut *tx)
+                .await?;
         }
         sqlx::query("INSERT INTO _migrations (name) VALUES (?)")
             .bind(name)
