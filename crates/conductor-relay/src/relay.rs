@@ -336,6 +336,19 @@ struct MessageReceiver {
     rx: mpsc::Receiver<QueuedMessage>,
 }
 
+fn try_reserve_atomic_bytes(counter: &AtomicUsize, bytes: usize, capacity: usize) -> bool {
+    let mut current = counter.load(Ordering::Acquire);
+    loop {
+        let Some(next) = current.checked_add(bytes).filter(|next| *next <= capacity) else {
+            return false;
+        };
+        match counter.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
 impl MessageSender {
     fn try_send(
         &self,
@@ -346,14 +359,7 @@ impl MessageSender {
             return Err(mpsc::error::TrySendError::Full(message));
         }
 
-        let reserved =
-            self.queued_bytes
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
-                    queued
-                        .checked_add(bytes)
-                        .filter(|next| *next <= self.byte_capacity)
-                });
-        if reserved.is_err() {
+        if !try_reserve_atomic_bytes(&self.queued_bytes, bytes, self.byte_capacity) {
             return Err(mpsc::error::TrySendError::Full(message));
         }
 
@@ -554,13 +560,9 @@ impl ApiStreamQueueByteBudget {
     }
 
     fn try_reserve(self: &Arc<Self>, bytes: usize) -> Option<ApiStreamQueueByteReservation> {
-        self.queued_bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
-                queued
-                    .checked_add(bytes)
-                    .filter(|next| *next <= self.capacity)
-            })
-            .ok()?;
+        if !try_reserve_atomic_bytes(&self.queued_bytes, bytes, self.capacity) {
+            return None;
+        }
         Some(ApiStreamQueueByteReservation {
             stream_bytes: None,
             aggregate: Arc::clone(self),
@@ -669,14 +671,7 @@ impl ApiStreamEventSender {
         event: ProxiedApiStreamEvent,
     ) -> std::result::Result<(), mpsc::error::TrySendError<ProxiedApiStreamEvent>> {
         let bytes = proxied_api_stream_event_size(&event);
-        let reserved =
-            self.queued_bytes
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
-                    queued
-                        .checked_add(bytes)
-                        .filter(|next| *next <= self.byte_capacity)
-                });
-        if reserved.is_err() {
+        if !try_reserve_atomic_bytes(&self.queued_bytes, bytes, self.byte_capacity) {
             return Err(mpsc::error::TrySendError::Full(event));
         }
 
@@ -9067,7 +9062,7 @@ struct Claims {
 fn decode_relay_user_id(jwt: &str, expected_scope: &str) -> Result<String> {
     let secret = env::var(DEFAULT_JWT_SECRET_ENV).ok();
     let secret = validate_relay_jwt_secret(secret.as_deref())?;
-    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes());
+    let key = jsonwebtoken::DecodingKey::from_secret(secret.as_bytes())?;
     let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
     validation.set_issuer(&[RELAY_JWT_ISSUER]);
     validation.set_audience(&[RELAY_JWT_AUDIENCE]);
