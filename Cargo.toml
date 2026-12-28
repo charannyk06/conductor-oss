@@ -63,7 +63,7 @@ toml = "0.8"
 
 # Crypto (for webhook HMAC, auth)
 hmac = "0.12"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 base64 = "0.22"
 jsonwebtoken = { version = "12.0", default-features = false, features = ["rust_crypto", "use_pem"] }
